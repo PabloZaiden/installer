@@ -111,10 +111,12 @@ function createDependencies(responses: Response[], overrides: Partial<UpdaterDep
 }
 
 describe("updater library", () => {
-  test("follows successive latest builds and supports an explicit return to stable", async () => {
+  test.each([
+    { versionScheme: "semver" as const, version: "1.2.4-main-2026-10-25-18-01-abcdef1" },
+    { versionScheme: "calendar" as const, version: "2026.01.05-18-01-abcdef1" },
+  ])("follows successive $versionScheme rolling builds and supports an explicit return to stable", async ({ versionScheme, version }) => {
     const revision = "abcdef1234567890123456789012345678901234";
     const oldVersion = "1.2.4-main-2026-10-25-18-01-fedcba9";
-    const version = "1.2.4-main-2026-10-25-18-01-abcdef1";
     const assetName = `link-cli-v${version}-linux-x64`;
     const latestResponses = () => [
       releaseResponse("latest", [assetName, `${assetName}.sha256`, "release.json"], true),
@@ -129,6 +131,7 @@ describe("updater library", () => {
       repository: "pablozaiden/link",
       binaryName: "link-cli",
       currentVersion: oldVersion,
+      versionScheme,
     };
     expect(await runUpdateCommand({ checkOnly: false }, config, update.dependencies)).toBe(0);
     expect(update.state.urls[0]).toBe("https://api.github.com/repos/pablozaiden/link/releases/tags/latest");
@@ -139,6 +142,7 @@ describe("updater library", () => {
       ...config, currentVersion: version,
     }, current.dependencies)).toBe(0);
     expect(current.state.outputs).toContain(`link-cli ${version} is up to date.`);
+    expect(current.state.urls[0]).toBe("https://api.github.com/repos/pablozaiden/link/releases/tags/latest");
     expect(current.state.writes).toHaveLength(0);
 
     const stableAsset = "link-cli-v1.2.3-linux-x64";
@@ -152,6 +156,22 @@ describe("updater library", () => {
     }, stable.dependencies)).toBe(0);
     expect(stable.state.urls[0]).toBe("https://api.github.com/repos/pablozaiden/link/releases/latest");
     expect(stable.state.writes[0]?.content).toBe("stable-binary");
+  });
+
+  test.each([
+    ["2026.01.05", "2026.01.05-2"],
+    ["2026.01.05-2", "2026.01.05-10"],
+  ])("installs the newer same-day stable release from %s to %s", async (currentVersion, version) => {
+    const assetName = `link-cli-v${version}-linux-x64`;
+    const { dependencies, state } = createDependencies([
+      releaseResponse(`v${version}`, [assetName, `${assetName}.sha256`]),
+      binaryResponse(),
+      checksumResponse(assetName),
+    ]);
+    const config = { repository: "pablozaiden/link", binaryName: "link-cli", currentVersion, versionScheme: "calendar" as const };
+    expect(await runUpdateCommand({ checkOnly: false }, config, dependencies)).toBe(0);
+    expect(state.urls[0]).toBe("https://api.github.com/repos/pablozaiden/link/releases/latest");
+    expect(state.writes[0]?.content).toBe("binary");
   });
 
   test("checks for updates without replacing the binary", async () => {

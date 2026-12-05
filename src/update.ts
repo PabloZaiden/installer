@@ -9,11 +9,13 @@ import {
   compareReleaseVersions,
   defaultUpdateChannel,
   githubApiRepositoryUrl,
+  isRollingReleaseVersion,
   normalizeReleaseTag,
   normalizeReleaseVersion,
   resolveReleasePlatform,
   type GitHubRepository,
   type ReleasePlatform,
+  type ReleaseVersionScheme,
   type UpdateChannel,
 } from "./contract";
 
@@ -39,6 +41,7 @@ export type UpdaterConfig = {
   repository: GitHubRepository | string;
   binaryName: string;
   currentVersion: string;
+  versionScheme?: ReleaseVersionScheme;
   channel?: UpdateChannel;
   productName?: string;
   assetPrefix?: string;
@@ -266,7 +269,7 @@ export async function fetchGitHubRelease(
   dependencies: Pick<UpdaterDependencies, "fetchFn" | "out">,
 ): Promise<GitHubRelease> {
   const repository = assertGitHubRepository(config.repository);
-  const channel = command.channel ?? config.channel ?? defaultUpdateChannel(config.currentVersion);
+  const channel = command.channel ?? config.channel ?? defaultUpdateChannel(config.currentVersion, config.versionScheme);
   if (channel !== "latest" && channel !== "stable") {
     throw new Error("Update channel must be stable or latest.");
   }
@@ -301,14 +304,14 @@ export async function fetchGitHubRelease(
   const prereleases = (await fetchGitHubReleases(repository, config, dependencies))
     .filter(candidate => candidate.prerelease === true && candidate.draft !== true && candidate.tag_name !== "latest");
   const newestPrerelease = prereleases.reduce<GitHubRelease | undefined>(
-    (newest, candidate) => !newest || compareReleaseVersions(candidate.tag_name, newest.tag_name) > 0
+    (newest, candidate) => !newest || compareReleaseVersions(candidate.tag_name, newest.tag_name, config.versionScheme) > 0
       ? candidate
       : newest,
     undefined,
   );
   if (
     newestPrerelease
-    && compareReleaseVersions(newestPrerelease.tag_name, release.tag_name) > 0
+    && compareReleaseVersions(newestPrerelease.tag_name, release.tag_name, config.versionScheme) > 0
   ) {
     return newestPrerelease;
   }
@@ -336,7 +339,7 @@ async function resolveRollingRelease(
     metadata["schemaVersion"] !== 1
     || metadata["channel"] !== "latest"
     || typeof metadata["version"] !== "string"
-    || !/^\d+\.\d+\.\d+-main-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-[a-f0-9]{7}$/.test(metadata["version"])
+    || !isRollingReleaseVersion(metadata["version"])
     || typeof metadata["revision"] !== "string"
     || !/^[a-f0-9]{40}$/.test(metadata["revision"])
     || !metadata["revision"].startsWith(metadata["version"].slice(-7))
@@ -614,7 +617,7 @@ export async function runUpdateCommand(
   const rolling = release.tag_name === "latest";
   const comparison = rolling
     ? currentVersion === primaryAsset.version ? 0 : -1
-    : compareReleaseVersions(currentVersion, primaryAsset.version);
+    : compareReleaseVersions(currentVersion, primaryAsset.version, normalizedConfig.versionScheme);
   const checkMessage = formatCheckMessage({
     binaryName: normalizedConfig.binaryName,
     currentVersion,

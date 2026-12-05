@@ -12,14 +12,14 @@ const currentTarget = `${currentOs}-${currentArch}`;
 const unsupportedOs = currentOs === "darwin" ? "linux" : "darwin";
 
 describe("install.sh", () => {
-  test("installs an opt-in latest build with verified checksums", async () => {
+  test.each(["1.2.4-main-2026-10-25-18-01-abcdef1", "2026.01.05-18-01-abcdef1"])(
+    "installs the opt-in latest build %s with verified checksums", async (version) => {
     const tempDir = (await Bun.$`mktemp -d`.text()).trim();
     try {
       const rawRoot = join(tempDir, "raw");
       const releaseRoot = join(tempDir, "release");
       const installDir = join(tempDir, "bin");
       const repo = "example/tool";
-      const version = "1.2.4-main-2026-10-25-18-01-abcdef1";
       const releaseDir = join(releaseRoot, repo, "releases", "download", "latest");
       const assetName = `tool-cli-v${version}-${currentTarget}`;
       await mkdir(join(rawRoot, repo, "main", ".github"), { recursive: true });
