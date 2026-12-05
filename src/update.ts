@@ -15,7 +15,6 @@ import {
   resolveReleasePlatform,
   type GitHubRepository,
   type ReleasePlatform,
-  type ReleaseVersionScheme,
   type UpdateChannel,
 } from "./contract";
 
@@ -41,7 +40,6 @@ export type UpdaterConfig = {
   repository: GitHubRepository | string;
   binaryName: string;
   currentVersion: string;
-  versionScheme?: ReleaseVersionScheme;
   channel?: UpdateChannel;
   productName?: string;
   assetPrefix?: string;
@@ -269,7 +267,7 @@ export async function fetchGitHubRelease(
   dependencies: Pick<UpdaterDependencies, "fetchFn" | "out">,
 ): Promise<GitHubRelease> {
   const repository = assertGitHubRepository(config.repository);
-  const channel = command.channel ?? config.channel ?? defaultUpdateChannel(config.currentVersion, config.versionScheme);
+  const channel = command.channel ?? config.channel ?? defaultUpdateChannel(config.currentVersion);
   if (channel !== "latest" && channel !== "stable") {
     throw new Error("Update channel must be stable or latest.");
   }
@@ -304,14 +302,14 @@ export async function fetchGitHubRelease(
   const prereleases = (await fetchGitHubReleases(repository, config, dependencies))
     .filter(candidate => candidate.prerelease === true && candidate.draft !== true && candidate.tag_name !== "latest");
   const newestPrerelease = prereleases.reduce<GitHubRelease | undefined>(
-    (newest, candidate) => !newest || compareReleaseVersions(candidate.tag_name, newest.tag_name, config.versionScheme) > 0
+    (newest, candidate) => !newest || compareReleaseVersions(candidate.tag_name, newest.tag_name) > 0
       ? candidate
       : newest,
     undefined,
   );
   if (
     newestPrerelease
-    && compareReleaseVersions(newestPrerelease.tag_name, release.tag_name, config.versionScheme) > 0
+    && compareReleaseVersions(newestPrerelease.tag_name, release.tag_name) > 0
   ) {
     return newestPrerelease;
   }
@@ -617,7 +615,7 @@ export async function runUpdateCommand(
   const rolling = release.tag_name === "latest";
   const comparison = rolling
     ? currentVersion === primaryAsset.version ? 0 : -1
-    : compareReleaseVersions(currentVersion, primaryAsset.version, normalizedConfig.versionScheme);
+    : compareReleaseVersions(currentVersion, primaryAsset.version);
   const checkMessage = formatCheckMessage({
     binaryName: normalizedConfig.binaryName,
     currentVersion,

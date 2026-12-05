@@ -24,19 +24,16 @@ export type ReleasePlatform = {
 
 export type GitHubRepository = `${string}/${string}`;
 export type UpdateChannel = "stable" | "latest";
-export type ReleaseVersionScheme = "semver" | "calendar";
 
 const legacyRollingPattern = /^\d+\.\d+\.\d+-main-\d{4}(?:-\d{2}){4}-[a-f0-9]{7}$/;
-const calendarRollingPattern = /^([1-9]\d{3}\.\d{2}\.\d{2})-(?:[01]\d|2[0-3])-[0-5]\d-[a-f0-9]{7}$/;
+const calendarRollingPattern = /^(?:0|[1-9]\d?)\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)-(?:0[1-9]|[12]\d|3[01])-(?:[01]\d|2[0-3])-[0-5]\d-[a-f0-9]{7}$/;
 
 export function isRollingReleaseVersion(version: string): boolean {
-  if (legacyRollingPattern.test(version)) return true;
-  const date = calendarRollingPattern.exec(version)?.[1];
-  return date !== undefined && parseCalendarReleaseVersion(date) !== null;
+  return legacyRollingPattern.test(version) || calendarRollingPattern.test(version);
 }
 
-export function defaultUpdateChannel(version: string, scheme?: ReleaseVersionScheme): UpdateChannel {
-  return /-main-/.test(version) || (scheme === "calendar" && isRollingReleaseVersion(normalizeReleaseVersion(version)))
+export function defaultUpdateChannel(version: string): UpdateChannel {
+  return /-main-/.test(version) || calendarRollingPattern.test(version.trim().replace(/^v/, ""))
     ? "latest"
     : "stable";
 }
@@ -52,16 +49,6 @@ export function normalizeReleaseVersion(rawValue: string): string {
 export function normalizeReleaseTag(rawValue: string): string {
   if (rawValue.trim() === "latest") return "latest";
   return `v${normalizeReleaseVersion(rawValue)}`;
-}
-
-export function parseCalendarReleaseVersion(value: string): { date: string; sequence: bigint } | null {
-  const match = /^v?([1-9]\d{3}\.\d{2}\.\d{2})(?:-([2-9]|[1-9]\d+))?$/.exec(value);
-  if (!match?.[1]) return null;
-  const date = match[1];
-  const isoDate = date.replaceAll(".", "-");
-  const time = Date.parse(isoDate);
-  if (!Number.isFinite(time) || !new Date(time).toISOString().startsWith(`${isoDate}T`)) return null;
-  return { date, sequence: match[2] ? BigInt(match[2]) : 1n };
 }
 
 type ParsedVersion = {
@@ -117,15 +104,7 @@ function comparePrereleaseIdentifiers(left: string[], right: string[]): number {
   return 0;
 }
 
-export function compareReleaseVersions(left: string, right: string, scheme?: ReleaseVersionScheme): number {
-  if (scheme === "calendar") {
-    const a = parseCalendarReleaseVersion(normalizeReleaseVersion(left));
-    const b = parseCalendarReleaseVersion(normalizeReleaseVersion(right));
-    if (a && b) {
-      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
-      return a.sequence === b.sequence ? 0 : a.sequence < b.sequence ? -1 : 1;
-    }
-  }
+export function compareReleaseVersions(left: string, right: string): number {
   const leftVersion = parseVersion(left);
   const rightVersion = parseVersion(right);
   if (!leftVersion || !rightVersion) {

@@ -163,11 +163,9 @@ Useful options:
 ## TypeScript updater library
 
 Use `runUpdateCommand` from an installed binary's `update` command.
-For repositories using stable `vYYYY.MM.DD[-N]` tags and rolling
-`YYYY.MM.DD-HH-MM-<short-sha>` builds, set `versionScheme: "calendar"` in the
-updater configuration. This selects the rolling channel from the installed
-version and orders the optional same-day numbers as stable releases. The
-default remains SemVer.
+The updater recognizes rolling `YY.M.N-DD-HH-MM-<short-sha>` builds as well
+as legacy versions containing `-main-`. Stable `vYY.M.N` tags use normal
+SemVer ordering.
 
 ```ts
 import { runUpdateCommand } from "@pablozaiden/installer";

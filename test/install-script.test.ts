@@ -12,7 +12,7 @@ const currentTarget = `${currentOs}-${currentArch}`;
 const unsupportedOs = currentOs === "darwin" ? "linux" : "darwin";
 
 describe("install.sh", () => {
-  test.each(["1.2.4-main-2026-10-25-18-01-abcdef1", "2026.01.05-18-01-abcdef1"])(
+  test.each(["1.2.4-main-2026-10-25-18-01-abcdef1", "26.1.3-05-18-01-abcdef1"])(
     "installs the opt-in latest build %s with verified checksums", async (version) => {
     const tempDir = (await Bun.$`mktemp -d`.text()).trim();
     try {
