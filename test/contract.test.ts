@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildReleaseAssetName,
   compareReleaseVersions,
+  isRollingReleaseVersion,
   normalizeReleaseTag,
   normalizeReleaseVersion,
   resolveReleasePlatform,
@@ -23,6 +24,24 @@ describe("release contract", () => {
     expect(compareReleaseVersions("1.0.0+build.1", "1.0.0+build.2")).toBe(0);
     expect(compareReleaseVersions("1.0.0-beta.1+build.1", "1.0.0")).toBeLessThan(0);
     expect(compareReleaseVersions("1.0.0-beta.10+build.2", "1.0.0-beta.2+build.1")).toBeGreaterThan(0);
+  });
+
+  test("recognizes valid rolling timestamp boundaries", () => {
+    expect(isRollingReleaseVersion("26.1.0-01-00-00-0000000")).toBe(true);
+    expect(isRollingReleaseVersion("26.12.11-31-23-59-abcdef1")).toBe(true);
+  });
+
+  test.each([
+    "26.0.0-01-00-00-abcdef1",
+    "26.13.0-01-00-00-abcdef1",
+    "26.1.0-00-00-00-abcdef1",
+    "26.1.0-32-00-00-abcdef1",
+    "26.1.0-01-24-00-abcdef1",
+    "26.1.0-01-00-60-abcdef1",
+    "26.1.0-01-00-00-abcdef",
+    "26.1.0-01-00-00-abcdefg",
+  ])("rejects malformed rolling version %s", (version) => {
+    expect(isRollingReleaseVersion(version)).toBe(false);
   });
 
   test("resolves supported platforms and asset names", () => {
