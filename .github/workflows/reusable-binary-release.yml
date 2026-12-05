@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: stable
+      build_version:
+        description: Optional version without a leading v, already resolved by the caller for sibling builds.
+        required: false
+        type: string
+        default: ""
       rolling_retained_asset_pattern:
         description: Optional jq regex matching rolling release asset names that the caller manages and prunes separately.
         required: false
@@ -118,11 +123,47 @@ jobs:
           ')"
           echo "groups=$GROUPS_JSON" >> "$GITHUB_OUTPUT"
       - name: Resolve build version
-        id: version
+        if: inputs.build_version == ''
+        id: resolved_version
         uses: pablozaiden/installer/.github/actions/resolve-version@b47bdc7e7721c12c9b6b8e5e0a97c045bf526a9b
         with:
           mode: ${{ inputs.release_channel == 'latest' && 'main' || 'release' }}
           github_token: ${{ github.token }}
+      - name: Select build version
+        id: version
+        env:
+          CHANNEL: ${{ inputs.release_channel }}
+          BUILD_VERSION: ${{ inputs.build_version }}
+          RESOLVED_VERSION: ${{ steps.resolved_version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${BUILD_VERSION:-$RESOLVED_VERSION}"
+          if [[ -z "$version" ]]; then
+            echo "::error::Missing build version." >&2
+            exit 1
+          fi
+          if [[ -n "$BUILD_VERSION" ]]; then
+            number='(0|[1-9][0-9]*)'
+            prerelease='(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)'
+            semver="^${number}\.${number}\.${number}(-${prerelease}(\.${prerelease})*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"
+            if [[ ! "$version" =~ $semver ]]; then
+              echo "::error::A caller-supplied build version must be semver without a leading v." >&2
+              exit 1
+            fi
+            if [[ "$CHANNEL" == stable && "$version" != "${GITHUB_REF_NAME#v}" ]]; then
+              echo "::error::The build version does not match the stable release tag." >&2
+              exit 1
+            fi
+            if [[ "$CHANNEL" == latest ]]; then
+              rolling='^[0-9]+\.[0-9]+\.[0-9]+-main-[0-9]{4}(-[0-9]{2}){4}-[a-f0-9]{7}$'
+              if [[ ! "$version" =~ $rolling || ! "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ || "${version: -7}" != "${GITHUB_SHA:0:7}" ]]; then
+                echo "::error::The rolling build version must match the main-build format and current commit." >&2
+                exit 1
+              fi
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build-binaries:
     needs: metadata
