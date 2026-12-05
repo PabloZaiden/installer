@@ -9,6 +9,7 @@ import {
   compareReleaseVersions,
   defaultUpdateChannel,
   githubApiRepositoryUrl,
+  isRollingReleaseVersion,
   normalizeReleaseTag,
   normalizeReleaseVersion,
   resolveReleasePlatform,
@@ -336,7 +337,7 @@ async function resolveRollingRelease(
     metadata["schemaVersion"] !== 1
     || metadata["channel"] !== "latest"
     || typeof metadata["version"] !== "string"
-    || !/^\d+\.\d+\.\d+-main-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-[a-f0-9]{7}$/.test(metadata["version"])
+    || !isRollingReleaseVersion(metadata["version"])
     || typeof metadata["revision"] !== "string"
     || !/^[a-f0-9]{40}$/.test(metadata["revision"])
     || !metadata["revision"].startsWith(metadata["version"].slice(-7))

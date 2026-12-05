@@ -25,8 +25,17 @@ export type ReleasePlatform = {
 export type GitHubRepository = `${string}/${string}`;
 export type UpdateChannel = "stable" | "latest";
 
+const legacyRollingPattern = /^\d+\.\d+\.\d+-main-\d{4}(?:-\d{2}){4}-[a-f0-9]{7}$/;
+const calendarRollingPattern = /^(?:0|[1-9]\d?)\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)-(?:0[1-9]|[12]\d|3[01])-(?:[01]\d|2[0-3])-[0-5]\d-[a-f0-9]{7}$/;
+
+export function isRollingReleaseVersion(version: string): boolean {
+  return legacyRollingPattern.test(version) || calendarRollingPattern.test(version);
+}
+
 export function defaultUpdateChannel(version: string): UpdateChannel {
-  return /-main-/.test(version) ? "latest" : "stable";
+  return /-main-/.test(version) || calendarRollingPattern.test(version.trim().replace(/^v/, ""))
+    ? "latest"
+    : "stable";
 }
 
 export function normalizeReleaseVersion(rawValue: string): string {
