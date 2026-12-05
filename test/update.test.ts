@@ -111,10 +111,12 @@ function createDependencies(responses: Response[], overrides: Partial<UpdaterDep
 }
 
 describe("updater library", () => {
-  test("follows successive latest builds and supports an explicit return to stable", async () => {
+  test.each([
+    "1.2.4-main-2026-10-25-18-01-abcdef1",
+    "26.1.3-05-18-01-abcdef1",
+  ])("follows rolling build %s and supports an explicit return to stable", async (version) => {
     const revision = "abcdef1234567890123456789012345678901234";
     const oldVersion = "1.2.4-main-2026-10-25-18-01-fedcba9";
-    const version = "1.2.4-main-2026-10-25-18-01-abcdef1";
     const assetName = `link-cli-v${version}-linux-x64`;
     const latestResponses = () => [
       releaseResponse("latest", [assetName, `${assetName}.sha256`, "release.json"], true),
@@ -139,6 +141,7 @@ describe("updater library", () => {
       ...config, currentVersion: version,
     }, current.dependencies)).toBe(0);
     expect(current.state.outputs).toContain(`link-cli ${version} is up to date.`);
+    expect(current.state.urls[0]).toBe("https://api.github.com/repos/pablozaiden/link/releases/tags/latest");
     expect(current.state.writes).toHaveLength(0);
 
     const stableAsset = "link-cli-v1.2.3-linux-x64";
