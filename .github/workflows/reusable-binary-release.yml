@@ -459,11 +459,22 @@ jobs:
 
           if [ "$CHANNEL" = "latest" ]; then
             CURRENT_RELEASE_JSON="$(gh api "repos/$GH_REPO/releases/tags/latest")"
+            HAS_PREVIOUS_METADATA="$(printf '%s' "$CURRENT_RELEASE_JSON" | jq -r 'any((.assets // [])[]; .name == "release.json")')"
             PREVIOUS_METADATA="{}"
-            if gh release download latest --pattern release.json --output "$RUNNER_TEMP/previous-release.json" --clobber --repo "$GH_REPO" 2>/dev/null; then
-              if jq -e 'type == "object"' "$RUNNER_TEMP/previous-release.json" > /dev/null 2>&1; then
-                PREVIOUS_METADATA="$(cat "$RUNNER_TEMP/previous-release.json")"
+            if [ "$HAS_PREVIOUS_METADATA" = "true" ]; then
+              gh release download latest --pattern release.json --output "$RUNNER_TEMP/previous-release.json" --clobber --repo "$GH_REPO"
+              if ! jq -e '
+                type == "object"
+                and .schemaVersion == 1
+                and .channel == "latest"
+                and (.version | type == "string" and length > 0)
+                and (.revision | type == "string" and length > 0)
+                and (.targets == null or (.targets | type == "object"))
+              ' "$RUNNER_TEMP/previous-release.json" > /dev/null; then
+                echo "::error::Existing latest release.json is invalid; aborting to avoid dropping retained target assets." >&2
+                exit 1
               fi
+              PREVIOUS_METADATA="$(cat "$RUNNER_TEMP/previous-release.json")"
             fi
 
             jq -n \
