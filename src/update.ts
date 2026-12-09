@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import {
   DEFAULT_CHECKSUM_EXTENSION,
   DEFAULT_GITHUB_API_VERSION,
+  SUPPORTED_RELEASE_TARGETS,
   assertGitHubRepository,
   buildReleaseAssetName,
   compareReleaseVersions,
@@ -12,9 +13,11 @@ import {
   isRollingReleaseVersion,
   normalizeReleaseTag,
   normalizeReleaseVersion,
+  releasePlatformToTarget,
   resolveReleasePlatform,
   type GitHubRepository,
   type ReleasePlatform,
+  type ReleaseTarget,
   type UpdateChannel,
 } from "./contract";
 
@@ -75,12 +78,18 @@ export type GitHubReleaseAsset = {
   browser_download_url: string;
 };
 
+export type RollingTargetRelease = {
+  version: string;
+  revision: string;
+};
+
 export type GitHubRelease = {
   tag_name: string;
   assets: GitHubReleaseAsset[];
   draft?: boolean;
   prerelease?: boolean;
   version?: string;
+  targets?: Partial<Record<ReleaseTarget, RollingTargetRelease>>;
 };
 
 export type ResolvedReleaseAsset = {
@@ -316,6 +325,46 @@ export async function fetchGitHubRelease(
   return release;
 }
 
+function isValidRollingVersionAndRevision(version: unknown, revision: unknown): version is string {
+  return (
+    typeof version === "string"
+    && isRollingReleaseVersion(version)
+    && typeof revision === "string"
+    && /^[a-f0-9]{40}$/.test(revision)
+    && revision.startsWith(version.slice(-7))
+  );
+}
+
+function parseRollingTargets(
+  rawTargets: unknown,
+): Partial<Record<ReleaseTarget, RollingTargetRelease>> | undefined {
+  if (rawTargets === undefined) {
+    return undefined;
+  }
+  if (typeof rawTargets !== "object" || rawTargets === null || Array.isArray(rawTargets)) {
+    throw new Error("Invalid latest build targets metadata.");
+  }
+  const supportedTargets = new Set<string>(SUPPORTED_RELEASE_TARGETS);
+  const parsed: Partial<Record<ReleaseTarget, RollingTargetRelease>> = {};
+  for (const [target, entry] of Object.entries(rawTargets as Record<string, unknown>)) {
+    if (!supportedTargets.has(target)) {
+      continue;
+    }
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      throw new Error(`Invalid latest build metadata for target ${target}.`);
+    }
+    const record = entry as Record<string, unknown>;
+    if (!isValidRollingVersionAndRevision(record["version"], record["revision"])) {
+      throw new Error(`Invalid latest build version or revision for target ${target}.`);
+    }
+    parsed[target as ReleaseTarget] = {
+      version: record["version"],
+      revision: record["revision"] as string,
+    };
+  }
+  return parsed;
+}
+
 async function resolveRollingRelease(
   release: GitHubRelease,
   dependencies: Pick<UpdaterDependencies, "fetchFn">,
@@ -336,15 +385,16 @@ async function resolveRollingRelease(
   if (
     metadata["schemaVersion"] !== 1
     || metadata["channel"] !== "latest"
-    || typeof metadata["version"] !== "string"
-    || !isRollingReleaseVersion(metadata["version"])
-    || typeof metadata["revision"] !== "string"
-    || !/^[a-f0-9]{40}$/.test(metadata["revision"])
-    || !metadata["revision"].startsWith(metadata["version"].slice(-7))
+    || !isValidRollingVersionAndRevision(metadata["version"], metadata["revision"])
   ) {
     throw new Error("Invalid latest build version or revision.");
   }
-  return { ...release, version: metadata["version"] };
+  const targets = parseRollingTargets(metadata["targets"]);
+  return {
+    ...release,
+    version: metadata["version"],
+    ...(targets === undefined ? {} : { targets }),
+  };
 }
 
 export function resolveReleaseAsset(
@@ -354,7 +404,8 @@ export function resolveReleaseAsset(
 ): ResolvedReleaseAsset {
   const assetPrefix = config.assetPrefix ?? config.binaryName;
   const checksumExtension = config.checksum?.extension ?? DEFAULT_CHECKSUM_EXTENSION;
-  const version = release.version ?? normalizeReleaseVersion(release.tag_name);
+  const targetKey = releasePlatformToTarget(target);
+  const version = release.targets?.[targetKey]?.version ?? release.version ?? normalizeReleaseVersion(release.tag_name);
   const assetName = buildReleaseAssetName(assetPrefix, version, target);
   const checksumAssetName = `${assetName}${checksumExtension}`;
   const asset = release.assets.find(entry => entry.name === assetName);

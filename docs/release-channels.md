@@ -52,12 +52,25 @@ checksums are uploaded first, followed by `release.json`:
   "schemaVersion": 1,
   "channel": "latest",
   "version": "1.2.4-main-2026-10-25-18-01-abcdef1",
-  "revision": "abcdef1234567890123456789012345678901234"
+  "revision": "abcdef1234567890123456789012345678901234",
+  "targets": {
+    "linux-x64": {
+      "version": "1.2.4-main-2026-10-25-18-01-abcdef1",
+      "revision": "abcdef1234567890123456789012345678901234"
+    },
+    "darwin-arm64": {
+      "version": "1.2.4-main-2026-10-25-17-30-1234567",
+      "revision": "1234567890123456789012345678901234567890"
+    }
+  }
 }
 ```
 
-Readers resolve that build version, rather than comparing the literal tag
-`latest`. Old rolling assets are removed after the metadata switches.
+Readers resolve `targets[<os>-<arch>].version` when present and fall back to the
+top-level `version` otherwise. When a rolling build publishes only a subset of
+targets (for example Linux-only builds), previous entries for unbuilt targets
+and their assets are merged forward and preserved in `latest` while obsolete
+assets for rebuilt targets are removed after `release.json` switches.
 If a separate publisher manages assets on the same rolling release, set
 `rolling_retained_asset_pattern` to a jq regular expression matching their
 names. The binary publisher leaves matching assets for that publisher to
