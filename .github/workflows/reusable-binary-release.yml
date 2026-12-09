@@ -435,6 +435,8 @@ jobs:
           TAG: ${{ needs.metadata.outputs.release_tag }}
           VERSION: ${{ needs.metadata.outputs.version }}
           RETAINED_ASSET_PATTERN: ${{ inputs.rolling_retained_asset_pattern }}
+          TARGETS_JSON: ${{ inputs.targets }}
+          BINARIES_JSON: ${{ inputs.binaries }}
         shell: bash
         run: |
           set -euo pipefail
@@ -456,9 +458,63 @@ jobs:
           gh release upload "$TAG" dist/release-assets/* --clobber --repo "$GH_REPO"
 
           if [ "$CHANNEL" = "latest" ]; then
-            jq -n --arg version "$VERSION" --arg revision "$GITHUB_SHA" \
-              '{schemaVersion: 1, channel: "latest", version: $version, revision: $revision}' \
-              > dist/release-assets/release.json
+            CURRENT_RELEASE_JSON="$(gh api "repos/$GH_REPO/releases/tags/latest")"
+            PREVIOUS_METADATA="{}"
+            if gh release download latest --pattern release.json --output "$RUNNER_TEMP/previous-release.json" --clobber --repo "$GH_REPO" 2>/dev/null; then
+              if jq -e 'type == "object"' "$RUNNER_TEMP/previous-release.json" > /dev/null 2>&1; then
+                PREVIOUS_METADATA="$(cat "$RUNNER_TEMP/previous-release.json")"
+              fi
+            fi
+
+            jq -n \
+              --arg version "$VERSION" \
+              --arg revision "$GITHUB_SHA" \
+              --argjson targets "$TARGETS_JSON" \
+              --argjson binaries "$BINARIES_JSON" \
+              --argjson previous "$PREVIOUS_METADATA" \
+              --argjson release "$CURRENT_RELEASE_JSON" '
+              def asset_names: [($release.assets // [])[].name];
+              def prefixes: [$binaries[] | (.asset_prefix // .assetPrefix // .name)];
+              def has_all_binaries($target; $ver):
+                (asset_names) as $names
+                | all(prefixes[]; . as $prefix | ($names | index("\($prefix)-v\($ver)-\($target)")) != null);
+              def inferred_previous_targets:
+                if ($previous.targets | type) == "object" and (($previous.targets | length) > 0) then
+                  $previous.targets
+                elif ($previous.version | type) == "string" and ($previous.revision | type) == "string" then
+                  reduce (["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"][]) as $t (
+                    {};
+                    if has_all_binaries($t; $previous.version) then
+                      . + {($t): {version: $previous.version, revision: $previous.revision}}
+                    else
+                      .
+                    end
+                  )
+                else
+                  {}
+                end;
+              (inferred_previous_targets
+                | to_entries
+                | map(select(
+                    (.value | type) == "object"
+                    and (.value.version | type) == "string"
+                    and (.value.revision | type) == "string"
+                    and has_all_binaries(.key; .value.version)
+                  ))
+                | from_entries) as $carried
+              | (reduce ($targets[]) as $t (
+                  $carried;
+                  . + {($t.target): {version: $version, revision: $revision}}
+                )) as $merged_targets
+              | {
+                  schemaVersion: 1,
+                  channel: "latest",
+                  version: $version,
+                  revision: $revision,
+                  targets: $merged_targets
+                }
+            ' > dist/release-assets/release.json
+
             # Switch readers only after every uniquely named binary and checksum exists.
             gh release upload latest dist/release-assets/release.json --clobber --repo "$GH_REPO"
             gh api "repos/$GH_REPO/git/refs/tags/latest" --method PATCH \
@@ -466,10 +522,22 @@ jobs:
             gh release edit latest --title latest --prerelease --latest=false \
               --notes "Rolling main build $VERSION ($GITHUB_SHA)."
             gh api "repos/$GH_REPO/releases/tags/latest" \
-              | jq -r --arg version "$VERSION" --arg pattern "$RETAINED_ASSET_PATTERN" '
-                .assets[]
+              | jq -r \
+                --arg pattern "$RETAINED_ASSET_PATTERN" \
+                --argjson binaries "$BINARIES_JSON" \
+                --slurpfile meta dist/release-assets/release.json '
+                ([$binaries[] | (.asset_prefix // .assetPrefix // .name)]) as $prefixes
+                | ($meta[0].targets | to_entries) as $active
+                | .assets[]
                 | select(.name != "release.json")
-                | select(.name | contains("-v\($version)-") | not)
+                | .name as $asset_name
+                | select(
+                    any($active[]; . as $entry | any($prefixes[];
+                      . as $prefix
+                      | ("\($prefix)-v\($entry.value.version)-\($entry.key)") as $base
+                      | ($base == $asset_name) or ($asset_name | startswith("\($base)."))
+                    )) | not
+                  )
                 | select($pattern == "" or (.name | test($pattern) | not))
                 | .id
               ' \

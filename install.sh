@@ -87,6 +87,19 @@ json_number_value() {
   sed -n "s/.*\"$key\"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p" | head -n 1
 }
 
+release_target_version() {
+  target=$1
+  tr '\n' ' ' \
+    | sed -n "s/.*\"targets\"[[:space:]]*:[[:space:]]*{.*\"$target\"[[:space:]]*:[[:space:]]*{\\([^}]*\\)}.*/\\1/p" \
+    | json_string_value "version"
+}
+
+release_top_level_version() {
+  tr '\n' ' ' \
+    | sed 's/"targets"[[:space:]]*:.*//' \
+    | json_string_value "version"
+}
+
 manifest_string_value() {
   key=$1
   printf "%s\n" "$MANIFEST_JSON" | tr '\n' ' ' | json_string_value "$key"
@@ -382,7 +395,10 @@ echo "Fetching $CHANNEL release..."
 if [ "$CHANNEL" = "latest" ]; then
   LATEST_TAG=latest
   build_metadata=$(curl -fsSL "${GITHUB_RELEASE_BASE_URL:-https://github.com}/$REPOSITORY/releases/download/latest/release.json")
-  build_version=$(printf "%s\n" "$build_metadata" | json_string_value version)
+  build_version=$(printf "%s\n" "$build_metadata" | release_target_version "$OS-$ARCH")
+  if [ -z "$build_version" ]; then
+    build_version=$(printf "%s\n" "$build_metadata" | release_top_level_version)
+  fi
   printf "%s\n" "$build_version" \
     | grep -Eq '^([0-9]+\.[0-9]+\.[0-9]+-main-[0-9]{4}(-[0-9]{2}){4}|(0|[1-9][0-9]?)\.([1-9]|1[0-2])\.(0|[1-9][0-9]*)-(0[1-9]|[12][0-9]|3[01])-([01][0-9]|2[0-3])-[0-5][0-9])-[a-f0-9]{7}$' \
     || error "Invalid latest build version."

@@ -141,4 +141,81 @@ describe("install.sh", () => {
     expect(result.exitCode).toBe(1);
     expect(result.stderr.toString()).toContain("Unsupported installer manifest schemaVersion: 2");
   });
+
+  test.each([false, true])(
+    "installs per-target latest version from release.json (pretty=%s) and falls back when target is absent",
+    async (pretty) => {
+      const tempDir = (await Bun.$`mktemp -d`.text()).trim();
+      try {
+        const rawRoot = join(tempDir, "raw");
+        const releaseRoot = join(tempDir, "release");
+        const installDir = join(tempDir, "bin");
+        const repo = "example/tool";
+        const releaseDir = join(releaseRoot, repo, "releases", "download", "latest");
+        const topVersion = "26.12.3-09-18-45-abcdef1";
+        const targetVersion = "26.12.3-09-18-12-1234567";
+        const otherTarget = currentTarget === "linux-x64" ? "darwin-arm64" : "linux-x64";
+        const targetAsset = `tool-cli-v${targetVersion}-${currentTarget}`;
+        const fallbackAsset = `tool-cli-v${topVersion}-${currentTarget}`;
+
+        await mkdir(join(rawRoot, repo, "main", ".github"), { recursive: true });
+        await mkdir(releaseDir, { recursive: true });
+        await writeFile(join(rawRoot, repo, "main", ".github", "installer.json"), JSON.stringify({
+          schemaVersion: 1,
+          binaries: [{ name: "tool-cli" }],
+          checksums: { required: true },
+        }));
+
+        const targetMetadata = {
+          schemaVersion: 1,
+          channel: "latest",
+          version: topVersion,
+          revision: "abcdef1234567890123456789012345678901234",
+          targets: {
+            [otherTarget]: { version: topVersion, revision: "abcdef1234567890123456789012345678901234" },
+            [currentTarget]: { version: targetVersion, revision: "1234567890123456789012345678901234567890" },
+          },
+        };
+        await writeFile(
+          join(releaseDir, "release.json"),
+          JSON.stringify(targetMetadata, null, pretty ? 2 : undefined),
+        );
+        await writeFile(join(releaseDir, targetAsset), "per-target-binary");
+        await writeFile(
+          join(releaseDir, `${targetAsset}.sha256`),
+          `${createHash("sha256").update("per-target-binary").digest("hex")}  ${targetAsset}\n`,
+        );
+
+        const targetResult = await Bun.$`RAW_BASE_URL=${`file://${rawRoot}`} GITHUB_RELEASE_BASE_URL=${`file://${releaseRoot}`} sh ${installScript} ${repo} --channel latest --install-dir ${installDir}`.quiet();
+        expect(targetResult.exitCode).toBe(0);
+        expect(await Bun.file(join(installDir, "tool-cli")).text()).toBe("per-target-binary");
+
+        // When currentTarget is not in targets, fall back to top-level version (even in single-line JSON).
+        const fallbackMetadata = {
+          schemaVersion: 1,
+          channel: "latest",
+          version: topVersion,
+          revision: "abcdef1234567890123456789012345678901234",
+          targets: {
+            [otherTarget]: { version: targetVersion, revision: "1234567890123456789012345678901234567890" },
+          },
+        };
+        await writeFile(
+          join(releaseDir, "release.json"),
+          JSON.stringify(fallbackMetadata, null, pretty ? 2 : undefined),
+        );
+        await writeFile(join(releaseDir, fallbackAsset), "fallback-binary");
+        await writeFile(
+          join(releaseDir, `${fallbackAsset}.sha256`),
+          `${createHash("sha256").update("fallback-binary").digest("hex")}  ${fallbackAsset}\n`,
+        );
+
+        const fallbackResult = await Bun.$`RAW_BASE_URL=${`file://${rawRoot}`} GITHUB_RELEASE_BASE_URL=${`file://${releaseRoot}`} sh ${installScript} ${repo} --channel latest --install-dir ${installDir}`.quiet();
+        expect(fallbackResult.exitCode).toBe(0);
+        expect(await Bun.file(join(installDir, "tool-cli")).text()).toBe("fallback-binary");
+      } finally {
+        await rm(tempDir, { recursive: true, force: true });
+      }
+    },
+  );
 });

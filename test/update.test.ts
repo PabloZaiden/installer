@@ -396,4 +396,72 @@ describe("updater library", () => {
     expect(parseExpectedSha256(`${hash}\n`, "anything")).toBe(hash);
     expect(() => parseExpectedSha256("not-a-hash", "anything")).toThrow("valid SHA-256");
   });
+
+  test("resolves per-target rolling versions from release.json and falls back when omitted", async () => {
+    const linuxVersion = "26.12.3-09-18-45-abcdef1";
+    const linuxRevision = "abcdef1234567890123456789012345678901234";
+    const darwinVersion = "26.12.3-09-18-12-1234567";
+    const darwinRevision = "1234567890123456789012345678901234567890";
+    const darwinAsset = `link-cli-v${darwinVersion}-darwin-arm64`;
+    const linuxAsset = `link-cli-v${linuxVersion}-linux-x64`;
+    const metadata = {
+      schemaVersion: 1,
+      channel: "latest",
+      version: linuxVersion,
+      revision: linuxRevision,
+      targets: {
+        "linux-x64": { version: linuxVersion, revision: linuxRevision },
+        "darwin-arm64": { version: darwinVersion, revision: darwinRevision },
+      },
+    };
+
+    const darwinCheck = createDependencies([
+      releaseResponse("latest", ["release.json", linuxAsset, `${linuxAsset}.sha256`, darwinAsset, `${darwinAsset}.sha256`], true),
+      Response.json(metadata),
+      binaryResponse("darwin-bin"),
+      checksumResponse(darwinAsset, "darwin-bin"),
+    ], {
+      getPlatform: () => ({ platform: "darwin", arch: "arm64" }),
+    });
+    const darwinExit = await runUpdateCommand({ checkOnly: false, channel: "latest" }, {
+      repository: "pablozaiden/link",
+      binaryName: "link-cli",
+      currentVersion: "26.12.3-08-10-00-0000000",
+    }, darwinCheck.dependencies);
+    expect(darwinExit).toBe(0);
+    expect(darwinCheck.state.outputs.join("\n")).toContain(`-> ${darwinVersion}`);
+    expect(darwinCheck.state.writes[0]?.content).toBe("darwin-bin");
+
+    // Target absent from targets map falls back to top-level version.
+    const fallbackAsset = `link-cli-v${linuxVersion}-linux-arm64`;
+    const fallbackCheck = createDependencies([
+      releaseResponse("latest", ["release.json", fallbackAsset, `${fallbackAsset}.sha256`], true),
+      Response.json(metadata),
+    ], {
+      getPlatform: () => ({ platform: "linux", arch: "arm64" }),
+    });
+    const fallbackExit = await runUpdateCommand({ checkOnly: true, channel: "latest" }, {
+      repository: "pablozaiden/link",
+      binaryName: "link-cli",
+      currentVersion: linuxVersion,
+    }, fallbackCheck.dependencies);
+    expect(fallbackExit).toBe(0);
+    expect(fallbackCheck.state.outputs.join("\n")).toContain(linuxVersion);
+
+    // Invalid target entry is rejected cleanly.
+    const invalidTarget = createDependencies([
+      releaseResponse("latest", ["release.json"], true),
+      Response.json({
+        ...metadata,
+        targets: {
+          "darwin-arm64": { version: "not-a-rolling-version", revision: darwinRevision },
+        },
+      }),
+    ]);
+    await expect(runUpdateCommand({ checkOnly: true, channel: "latest" }, {
+      repository: "pablozaiden/link",
+      binaryName: "link-cli",
+      currentVersion: linuxVersion,
+    }, invalidTarget.dependencies)).rejects.toThrow("Invalid latest build version or revision for target darwin-arm64");
+  });
 });
