@@ -460,16 +460,37 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          PREVIOUS_METADATA="{}"
           if [ "$CHANNEL" = "latest" ]; then
             jq -n --arg pattern "$RETAINED_ASSET_PATTERN" '"" | test($pattern)' > /dev/null
-            DEFAULT_BRANCH="$(gh api "repos/$GH_REPO" --jq '.default_branch')"
-            HEAD_SHA="$(gh api "repos/$GH_REPO/commits/$DEFAULT_BRANCH" --jq '.sha')"
-            if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
-              echo "::notice::Skipping superseded main build $GITHUB_SHA."
-              exit 0
-            fi
             RELEASE_ID="$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | select(.tag_name == "latest") | .id')"
-            if [ -z "$RELEASE_ID" ]; then
+            if [ -n "$RELEASE_ID" ]; then
+              EXISTING_RELEASE_JSON="$(gh api "repos/$GH_REPO/releases/tags/latest")"
+              HAS_PREVIOUS_METADATA="$(printf '%s' "$EXISTING_RELEASE_JSON" | jq -r 'any((.assets // [])[]; .name == "release.json")')"
+              if [ "$HAS_PREVIOUS_METADATA" = "true" ]; then
+                gh release download latest --pattern release.json --output "$RUNNER_TEMP/previous-release.json" --clobber --repo "$GH_REPO"
+                if ! jq -e '
+                  type == "object"
+                  and .schemaVersion == 1
+                  and .channel == "latest"
+                  and (.version | type == "string" and length > 0)
+                  and (.revision | type == "string" and test("^[0-9a-fA-F]{7,40}$"))
+                  and (.targets == null or (.targets | type == "object"))
+                ' "$RUNNER_TEMP/previous-release.json" > /dev/null; then
+                  echo "::error::Existing latest release.json is invalid; aborting to avoid dropping retained target assets." >&2
+                  exit 1
+                fi
+                PREVIOUS_METADATA="$(cat "$RUNNER_TEMP/previous-release.json")"
+                PREVIOUS_REVISION="$(printf '%s' "$PREVIOUS_METADATA" | jq -r '.revision')"
+                if [ "$PREVIOUS_REVISION" != "$GITHUB_SHA" ]; then
+                  COMPARE_STATUS="$(gh api "repos/$GH_REPO/compare/${PREVIOUS_REVISION}...${GITHUB_SHA}" --jq '.status')"
+                  if [ "$COMPARE_STATUS" != "ahead" ] && [ "$COMPARE_STATUS" != "identical" ]; then
+                    echo "::notice::Skipping superseded main build $GITHUB_SHA (latest already published $PREVIOUS_REVISION; status: $COMPARE_STATUS)."
+                    exit 0
+                  fi
+                fi
+              fi
+            else
               gh release create latest --target "$GITHUB_SHA" --title latest \
                 --notes "Rolling main build $VERSION ($GITHUB_SHA)." --prerelease --latest=false
             fi
@@ -479,23 +500,6 @@ jobs:
 
           if [ "$CHANNEL" = "latest" ]; then
             CURRENT_RELEASE_JSON="$(gh api "repos/$GH_REPO/releases/tags/latest")"
-            HAS_PREVIOUS_METADATA="$(printf '%s' "$CURRENT_RELEASE_JSON" | jq -r 'any((.assets // [])[]; .name == "release.json")')"
-            PREVIOUS_METADATA="{}"
-            if [ "$HAS_PREVIOUS_METADATA" = "true" ]; then
-              gh release download latest --pattern release.json --output "$RUNNER_TEMP/previous-release.json" --clobber --repo "$GH_REPO"
-              if ! jq -e '
-                type == "object"
-                and .schemaVersion == 1
-                and .channel == "latest"
-                and (.version | type == "string" and length > 0)
-                and (.revision | type == "string" and length > 0)
-                and (.targets == null or (.targets | type == "object"))
-              ' "$RUNNER_TEMP/previous-release.json" > /dev/null; then
-                echo "::error::Existing latest release.json is invalid; aborting to avoid dropping retained target assets." >&2
-                exit 1
-              fi
-              PREVIOUS_METADATA="$(cat "$RUNNER_TEMP/previous-release.json")"
-            fi
 
             jq -n \
               --arg version "$VERSION" \
