@@ -39,8 +39,10 @@ on:
       macos_finalize_command:
         description: >-
           Optional command to finalize all Darwin artifacts after compilation and
-          before upload. Receives MACOS_ARTIFACT_PATHS_JSON and the prepared
-          signing keychain; checksums are regenerated afterward. Requires signing.
+          before upload. Receives MACOS_ARTIFACT_PATHS_JSON and, on macOS, the
+          prepared signing keychain; on other runners, receives signing certificate
+          secrets as environment variables. Checksums are regenerated afterward.
+          Requires signing.
         required: false
         type: string
         default: ""
@@ -230,6 +232,15 @@ jobs:
             exit 1
           fi
 
+          if [ "$RUNNER_OS" != "macOS" ]; then
+            if [ -z "$MACOS_FINALIZE_COMMAND" ]; then
+              echo "::error::Signing macOS artifacts on non-macOS runners requires macos_finalize_command." >&2
+              exit 1
+            fi
+            echo "::notice::Skipping macOS Keychain setup on ${RUNNER_OS}; macos_finalize_command will sign macOS artifacts."
+            exit 0
+          fi
+
           CERTIFICATE_PATH="$RUNNER_TEMP/macos-signing.p12"
           KEYCHAIN_PATH="$RUNNER_TEMP/macos-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
@@ -351,6 +362,8 @@ jobs:
         if: ${{ matrix.group.sign_macos && inputs.macos_finalize_command != '' }}
         env:
           MACOS_FINALIZE_COMMAND: ${{ inputs.macos_finalize_command }}
+          MACOS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.macos_signing_certificate_base64 }}
+          MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.macos_signing_certificate_password }}
           MACOS_NOTARIZATION_KEY_P8: ${{ secrets.macos_notarization_key_p8 }}
           MACOS_NOTARIZATION_KEY_ID: ${{ secrets.macos_notarization_key_id }}
           MACOS_NOTARIZATION_ISSUER_ID: ${{ secrets.macos_notarization_issuer_id }}
@@ -373,7 +386,14 @@ jobs:
               exit 1
             fi
             if [ "$GENERATE_CHECKSUMS" = true ]; then
-              (cd "$(dirname "$artifact")" && shasum -a 256 "$(basename "$artifact")") > "$artifact.sha256"
+              ASSET_PATH="$artifact" ASSET_NAME="$(basename "$artifact")" bun -e '
+                import { createHash } from "node:crypto";
+                const path = process.env.ASSET_PATH;
+                const name = process.env.ASSET_NAME;
+                const payload = await Bun.file(path).arrayBuffer();
+                const hash = createHash("sha256").update(new Uint8Array(payload)).digest("hex");
+                await Bun.write(`${path}.sha256`, `${hash}  ${name}\n`);
+              '
             fi
           done
 

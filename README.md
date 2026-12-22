@@ -291,8 +291,7 @@ jobs:
 
 When both macOS signing secrets are provided, the workflow imports the
 Base64-encoded PKCS#12 certificate into a temporary keychain on each macOS
-runner and signs every macOS binary before staging it. The password is never
-written to the workflow environment after keychain setup. If neither secret is
+runner and signs every macOS binary before staging it. If neither secret is
 provided, macOS artifacts remain unsigned; providing only one secret fails the
 macOS job. The PKCS#12 must contain the code-signing certificate and its private
 key. The workflow grants private-key access only to `/usr/bin/codesign` and
@@ -305,11 +304,15 @@ Projects requiring distribution signing or notarization can opt in with
 compilation and staging, before artifact upload; failure blocks publication.
 The command runs with strict Bash error, unset-variable and pipeline handling.
 It receives `MACOS_ARTIFACT_PATHS_JSON`, a JSON array of the staged
-Darwin paths, and `MACOS_SIGNING_KEYCHAIN`/`MACOS_SIGNING_IDENTITY` from the
-temporary signing keychain. Required signing credentials must be present and
-the keychain must contain exactly one valid code-signing identity. Finalization
-can re-sign with the project's runtime entitlements and secure timestamps;
-the workflow regenerates enabled checksums afterward.
+Darwin paths. On macOS, it also receives `MACOS_SIGNING_KEYCHAIN` and
+`MACOS_SIGNING_IDENTITY` from the temporary keychain, which must contain exactly
+one valid code-signing identity. On any runner it receives
+`MACOS_SIGNING_CERTIFICATE_BASE64` and `MACOS_SIGNING_CERTIFICATE_PASSWORD`.
+Both signing secrets are required. On non-macOS runners, the finalizer is
+required when signing secrets are provided and is responsible for signing the
+artifacts itself. Finalization can re-sign with the project's runtime
+entitlements and secure timestamps; the workflow regenerates enabled checksums
+afterward.
 
 Optional `macos_notarization_key_p8`, `macos_notarization_key_id` and
 `macos_notarization_issuer_id` secrets are exposed only to finalization as
