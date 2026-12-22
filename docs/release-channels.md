@@ -43,7 +43,11 @@ their default update channel.
 
 After all targets succeed, publication is serialized per channel with
 `queue: max` so later completions do not replace pending publishers.
-Superseded main commits are skipped. The single prerelease tagged `latest` is never
+Rolling builds check git ancestry against the already-published `latest`
+`release.json` revision before uploading assets: runs superseded by a newer
+published `latest` revision are skipped, while runs whose snapshot is ahead of
+or equal to the published `latest` revision still publish even if unpublished
+commits land on `main` mid-build. The single prerelease tagged `latest` is never
 marked as GitHub's latest stable release. Its uniquely versioned binaries and
 checksums are uploaded first, followed by `release.json`:
 
